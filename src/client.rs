@@ -3,6 +3,7 @@
 use crate::auxiliary::{MessageInfo, MessageType, RequestContext};
 use crate::codec::{BasicCodecFactory, Codec, CodecFactory};
 use crate::error::{ErpcResult, RequestError};
+use crate::transport::rusb::RusbTransport;
 #[cfg(feature = "serial")]
 use crate::transport::SerialTransport;
 #[cfg(unix)]
@@ -20,6 +21,7 @@ pub enum TransportWrapper {
     Socket(SocketTransport),
     #[cfg(feature = "serial")]
     Serial(SerialTransport),
+    Rusb(RusbTransport),
 }
 
 #[async_trait]
@@ -31,6 +33,7 @@ impl Transport for TransportWrapper {
             TransportWrapper::Socket(socket) => socket.send(data).await,
             #[cfg(feature = "serial")]
             TransportWrapper::Serial(serial) => serial.send(data).await,
+            TransportWrapper::Rusb(rusb) => rusb.send(data).await,
         }
     }
 
@@ -41,6 +44,7 @@ impl Transport for TransportWrapper {
             TransportWrapper::Socket(socket) => socket.receive().await,
             #[cfg(feature = "serial")]
             TransportWrapper::Serial(serial) => serial.receive().await,
+            TransportWrapper::Rusb(rusb) => rusb.receive().await,
         }
     }
 
@@ -51,6 +55,7 @@ impl Transport for TransportWrapper {
             TransportWrapper::Socket(socket) => socket.close().await,
             #[cfg(feature = "serial")]
             TransportWrapper::Serial(serial) => serial.close().await,
+            TransportWrapper::Rusb(rusb) => rusb.close().await,
         }
     }
 
@@ -61,6 +66,7 @@ impl Transport for TransportWrapper {
             TransportWrapper::Socket(socket) => socket.is_connected(),
             #[cfg(feature = "serial")]
             TransportWrapper::Serial(serial) => serial.is_connected(),
+            TransportWrapper::Rusb(rusb) => rusb.is_connected(),
         }
     }
 
@@ -71,6 +77,7 @@ impl Transport for TransportWrapper {
             TransportWrapper::Socket(socket) => socket.set_timeout(timeout),
             #[cfg(feature = "serial")]
             TransportWrapper::Serial(serial) => serial.set_timeout(timeout),
+            TransportWrapper::Rusb(rusb) => rusb.set_timeout(timeout),
         }
     }
 }
@@ -240,6 +247,10 @@ pub enum TransportConfig {
         port: String,
         baud_rate: u32,
     },
+    Rusb {
+        vendor_id: u16,
+        product_id: u16,
+    },
 }
 
 /// Codec configuration options  
@@ -273,6 +284,14 @@ impl ClientBuilder {
     /// Configure serial connection
     pub fn serial_connection(mut self, port: &str) -> Self {
         self.serial_connection_with_baud(port, 115200) // Default baud rate
+    }
+
+    pub fn rusb_connection(mut self, vendor_id: u16, product_id: u16) -> Self {
+        self.transport_config = Some(TransportConfig::Rusb {
+            vendor_id,
+            product_id,
+        });
+        self
     }
 
     /// Configure serial connection with custom baud rate
@@ -314,6 +333,14 @@ impl ClientBuilder {
             Some(TransportConfig::Serial { port, baud_rate }) => {
                 let serial = SerialTransport::open(&port, baud_rate)?;
                 TransportWrapper::Serial(serial)
+            }
+            Some(TransportConfig::Rusb {
+                vendor_id,
+                product_id,
+            }) => {
+                let rusb_transport =
+                    crate::transport::rusb::RusbTransport::connect(vendor_id, product_id).await?;
+                TransportWrapper::Rusb(rusb_transport)
             }
             None => return Err(RequestError::InvalidServiceId(0).into()), // Transport not configured
         };

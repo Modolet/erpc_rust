@@ -34,6 +34,7 @@ pub trait TransportFactory: Send + Sync {
 
 pub mod framed;
 pub mod memory;
+pub mod rusb;
 pub mod serial;
 pub mod socket;
 pub mod tcp;
