@@ -16,6 +16,7 @@ pub struct RusbTransport {
     endpoint_out: u8,
     endpoint_in: u8,
     interface_number: u8,
+    read_buffer: Mutex<Vec<u8>>,
 }
 
 impl RusbTransport {
@@ -91,6 +92,7 @@ impl RusbTransport {
                     .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
 
                 let handle = Mutex::new(handle);
+                let read_buffer = Mutex::new(Vec::new());
 
                 return Ok(Self {
                     interface_number,
@@ -99,6 +101,7 @@ impl RusbTransport {
                     endpoint_out,
                     connected: true,
                     timeout: Duration::from_secs(30),
+                    read_buffer,
                 });
             }
         }
@@ -145,58 +148,53 @@ impl FramedTransport for RusbTransport {
 
     async fn base_receive(&mut self, length: usize) -> ErpcResult<Vec<u8>> {
         let mut handle = self.handle.lock().await;
+        let mut buffer = self.read_buffer.lock().await;
 
-        let start_time = Instant::now();
-        let mut total_read = 0;
-        let mut buf = vec![0u8; length];
+        // 如果缓冲区中的数据不足，尝试从设备读取更多数据
+        if buffer.len() < length {
+            let start_time = Instant::now();
 
-        // 循环读取直到填满缓冲区或没有更多数据
-        while total_read < buf.len() {
-            // 检查是否超时
-            if start_time.elapsed() >= self.timeout {
-                break;
-            }
-
-            // 计算本次要读取的字节数（不超过512字节和剩余缓冲区大小）
-            let remaining_buf = buf.len() - total_read;
-            let chunk_size = remaining_buf.min(MAX_CHUNK_SIZE);
-
-            // 计算剩余超时时间
-            let remaining_timeout = self.timeout.saturating_sub(start_time.elapsed());
-            if remaining_timeout.is_zero() {
-                break;
-            }
-
-            match handle.read_bulk(
-                self.endpoint_in,
-                &mut buf[total_read..total_read + chunk_size],
-                remaining_timeout,
-            ) {
-                Ok(read_count) => {
-                    total_read += read_count;
-                    // 如果读取字节数为0，说明没有更多数据
-                    if read_count == 0 {
-                        break;
-                    }
-                    // 如果读取字节数小于请求的字节数，通常表示这是最后一个数据包
-                    if read_count < chunk_size {
-                        break;
-                    }
+            while buffer.len() < length {
+                // 检查是否超时
+                if start_time.elapsed() >= self.timeout {
+                    break;
                 }
-                Err(e) => {
-                    if total_read == 0 {
-                        return Err(TransportError::ReceiveFailed(e.to_string()).into());
-                    } else {
-                        break;
+
+                // 计算剩余超时时间
+                let remaining_timeout = self.timeout.saturating_sub(start_time.elapsed());
+                if remaining_timeout.is_zero() {
+                    break;
+                }
+
+                // 固定使用512字节的缓冲区进行读取
+                let mut temp_buf = [0u8; MAX_CHUNK_SIZE];
+
+                match handle.read_bulk(self.endpoint_in, &mut temp_buf, remaining_timeout) {
+                    Ok(read_count) => {
+                        if read_count > 0 {
+                            buffer.extend_from_slice(&temp_buf[..read_count]);
+                        }
+                        // 如果读取字节数小于请求的字节数，通常表示这是最后一个数据包
+                        if read_count < MAX_CHUNK_SIZE {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        if buffer.is_empty() {
+                            return Err(TransportError::ReceiveFailed(e.to_string()).into());
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
         }
-        if total_read < buf.len() {
-            buf.truncate(total_read);
-        }
 
-        Ok(buf)
+        // 从缓冲区中取出请求长度的数据
+        let available_data = buffer.len().min(length);
+        let result = buffer.drain(..available_data).collect();
+
+        Ok(result)
     }
 
     fn is_connected(&self) -> bool {
