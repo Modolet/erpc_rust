@@ -36,6 +36,7 @@ pub mod framed;
 pub mod memory;
 pub mod rusb;
 pub mod serial;
+#[cfg(unix)]
 pub mod socket;
 pub mod tcp;
 
