@@ -82,10 +82,20 @@ impl RusbTransport {
                     )
                 })?;
 
-                // 自动解除可能存在的内核驱动占用
+                // 自动解除可能存在的内核驱动占用（Windows 上该接口不受支持）
+                #[cfg(not(target_os = "windows"))]
                 handle
                     .set_auto_detach_kernel_driver(true)
                     .map_err(|e| TransportError::ConnectionFailed(e.to_string()))?;
+                #[cfg(target_os = "windows")]
+                {
+                    if let Err(e) = handle.set_auto_detach_kernel_driver(true) {
+                        use rusb::Error;
+                        if e != Error::NotSupported {
+                            return Err(TransportError::ConnectionFailed(e.to_string()).into());
+                        }
+                    }
+                }
                 // 声明对找到的Vendor接口的独占权
                 handle
                     .claim_interface(interface_number)
