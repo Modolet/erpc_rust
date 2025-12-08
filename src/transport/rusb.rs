@@ -110,7 +110,7 @@ impl RusbTransport {
                     endpoint_in,
                     endpoint_out,
                     connected: true,
-                    timeout: Duration::from_secs(30),
+                    timeout: Duration::from_millis(600),
                     read_buffer,
                 });
             }
